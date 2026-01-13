@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>AutoViva</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      max-width: 800px;
+      margin: 50px auto;
+      padding: 20px;
+    }
+    button {
+      padding: 10px 20px;
+      margin: 5px;
+      font-size: 16px;
+      cursor: pointer;
+    }
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    #question {
+      background: #f0f0f0;
+      padding: 15px;
+      border-radius: 5px;
+      margin: 20px 0;
+      min-height: 50px;
+    }
+    #status {
+      color: #007bff;
+      margin: 10px 0;
+    }
+    video {
+      border: 2px solid #ccc;
+      border-radius: 5px;
+      margin: 10px 0;
+    }
+    .file-section {
+      margin: 20px 0;
+      padding: 15px;
+      background: #f9f9f9;
+      border-radius: 5px;
+    }
+  </style>
+</head>
+<body>
+
+<h2>🎓 AutoViva</h2>
+
+<div class="file-section">
+  <label for="fileInput"><strong>Upload Practical File/Resume/Syllabus:</strong></label><br><br>
+  <input type="file" id="fileInput" accept=".txt,.pdf">
+  <span id="fileName"></span>
+</div>
+
+<button type="button" id="startBtn">Start Viva</button>
+<button type="button" id="endBtn" style="display:none;">End Viva & Get Results</button>
+
+<p id="question"></p>
+
+<hr>
+
+<video id="video" autoplay muted width="400" style="display:none;"></video><br>
+
+<button type="button" id="startRecBtn" disabled>🎤 Start Answer</button>
+<button type="button" id="stopRecBtn" disabled>⏹️ Stop & Submit</button>
+
+<p id="status"></p>
+
+<div id="results" style="display:none; background: #e8f5e9; padding: 20px; border-radius: 5px; margin-top: 20px;">
+  <h3> Final Results</h3>
+  <div id="resultsContent"></div>
+</div>
+
+<script>
+let vivaId = null;
+let recorder;
+let chunks = [];
+let selectedFile = null;
+let questionCount = 0;
+const MAX_QUESTIONS = 5;
+
+// DOM REFERENCES
+const fileInput = document.getElementById("fileInput");
+const fileNameEl = document.getElementById("fileName");
+const startBtn = document.getElementById("startBtn");
+const endBtn = document.getElementById("endBtn");
+const startRecBtn = document.getElementById("startRecBtn");
+const stopRecBtn = document.getElementById("stopRecBtn");
+const questionEl = document.getElementById("question");
+const statusEl = document.getElementById("status");
+const videoEl = document.getElementById("video");
+const resultsDiv = document.getElementById("results");
+const resultsContent = document.getElementById("resultsContent");
+
+// Store file when selected
+fileInput.addEventListener("change", (e) => {
+  if (fileInput.files && fileInput.files[0]) {
+    selectedFile = fileInput.files[0];
+    fileNameEl.innerText = ` ✓ ${selectedFile.name}`;
+    fileNameEl.style.color = "green";
+  } else {
+    selectedFile = null;
+    fileNameEl.innerText = "";
+  }
+});
+
+// START VIVA
+startBtn.onclick = async () => {
+  if (!selectedFile) {
+    alert("Please upload a file first");
+    return;
+  }
+
+  startBtn.disabled = true;
+  statusEl.innerText = "Uploading file and starting viva...";
+
+  try {
+    const fd = new FormData();
+    fd.append("file", selectedFile);
+
+    const res = await fetch("/start-viva", {
+      method: "POST",
+      body: fd
+    });
+
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(`${res.status} ${text}`);
+    }
+
+    const data = await res.json();
+
+    if (data.error) {
+      alert(data.error);
+      startBtn.disabled = false;
+      statusEl.innerText = "";
+      return;
+    }
+
+    vivaId = data.viva_id;
+    questionCount = 1;
+    questionEl.innerHTML = `<strong>Question ${questionCount}:</strong> ${data.question}`;
+    statusEl.innerText = "Viva started! Please answer the question.";
+
+    
+    startBtn.style.display = "none";
+    endBtn.style.display = "inline-block";
+    
+    
+    fileInput.disabled = true;
+    
+   
+    videoEl.style.display = "block";
+    startRecBtn.disabled = false;
+
+  } catch (err) {
+    console.error(err);
+    alert("Failed to start viva: " + err.message);
+    startBtn.disabled = false;
+    statusEl.innerText = "";
+  }
+};
+
+
+startRecBtn.onclick = async () => {
+  if (!vivaId) {
+    alert("Please start viva first");
+    return;
+  }
+
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
+    videoEl.srcObject = stream;
+
+    recorder = new MediaRecorder(stream, { mimeType: 'video/webm' });
+    chunks = [];
+
+    recorder.ondataavailable = e => {
+      if (e.data.size > 0) {
+        chunks.push(e.data);
+      }
+    };
+    
+    recorder.start();
+
+    statusEl.innerText = "Recording... Speak your answer clearly.";
+    startRecBtn.disabled = true;
+    stopRecBtn.disabled = false;
+  } catch (err) {
+    alert("Could not access camera/microphone: " + err.message);
+    console.error(err);
+  }
+};
+
+
+stopRecBtn.onclick = () => {
+  if (!recorder) return;
+
+  recorder.stop();
+  statusEl.innerText = "⏳ Processing your answer...";
+  stopRecBtn.disabled = true;
+
+  
+  const stream = videoEl.srcObject;
+  if (stream) {
+    stream.getTracks().forEach(track => track.stop());
+  }
+
+  recorder.onstop = async () => {
+    try {
+      const blob = new Blob(chunks, { type: "audio/webm" });
+      const fd = new FormData();
+      fd.append("audio", blob, "answer.webm");
+
+      const res = await fetch(`/submit-answer?viva_id=${vivaId}`, {
+        method: "POST",
+        body: fd
+      });
+
+      if (!res.ok) {
+        const text = await res.text();
+        throw new Error(`${res.status} ${text}`);
+      }
+
+      const data = await res.json();
+
+      statusEl.innerHTML = `
+        <strong>Your Answer:</strong> ${data.answer_text}<br>
+        <strong>Score:</strong> ${data.score}/10<br>
+        <strong>Feedback:</strong> ${data.feedback}
+      `;
+
+      if (data.next_question && questionCount < MAX_QUESTIONS) {
+        questionCount++;
+        questionEl.innerHTML = `<strong>Question ${questionCount}:</strong> ${data.next_question}`;
+        
+       
+        setTimeout(() => {
+          startRecBtn.disabled = false;
+          statusEl.innerText = "Ready for next answer";
+        }, 2000);
+      } else {
+        questionEl.innerHTML = "<strong> All questions completed!</strong>";
+        startRecBtn.disabled = true;
+        statusEl.innerText = "Click 'End Viva' to see your results.";
+      }
+    } catch (err) {
+      console.error(err);
+      alert("Failed to submit answer: " + err.message);
+      startRecBtn.disabled = false;
+      stopRecBtn.disabled = true;
+    }
+  };
+};
+
+
+endBtn.onclick = async () => {
+  if (!vivaId) {
+    alert("No active viva session");
+    return;
+  }
+
+  endBtn.disabled = true;
+  statusEl.innerText = "Generating final report...";
+
+  try {
+    const res = await fetch(`/end-viva?viva_id=${vivaId}`, {
+      method: "POST"
+    });
+
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(`${res.status} ${text}`);
+    }
+
+    const data = await res.json();
+    const report = data.final_report;
+
+    resultsContent.innerHTML = `
+      <p><strong>Accuracy:</strong> ${report.accuracy}/10</p>
+      <p><strong>Depth:</strong> ${report.depth}/10</p>
+      <p><strong>Clarity:</strong> ${report.clarity}/10</p>
+      <p><strong>Confidence:</strong> ${report.confidence}/10</p>
+      <hr>
+      <h4>Overall Score: ${report.overall_score}/10</h4>
+      <h4 style="color: ${report.verdict === 'PASS' ? 'green' : 'orange'}">
+        ${report.verdict}
+      </h4>
+    `;
+
+    resultsDiv.style.display = "block";
+    questionEl.innerHTML = "";
+    statusEl.innerText = "";
+    videoEl.style.display = "none";
+    startRecBtn.style.display = "none";
+    stopRecBtn.style.display = "none";
+    endBtn.style.display = "none";
+
+  } catch (err) {
+    console.error(err);
+    alert("Failed to get results: " + err.message);
+    endBtn.disabled = false;
+  }
+};
+</script>
+
+</body>
+</html>

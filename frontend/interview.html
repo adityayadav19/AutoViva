@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>AI Interview</title>
+</head>
+<body>
+
+<h2>Live Viva Interview</h2>
+
+<video id="video" autoplay playsinline width="400"></video>
+<br><br>
+
+<button onclick="startMedia()">Enable Camera + Mic + Screen</button>
+
+<script>
+async function startMedia() {
+  const video = document.getElementById("video");
+
+  const stream = await navigator.mediaDevices.getUserMedia({
+    video: true,
+    audio: true
+  });
+
+  const screen = await navigator.mediaDevices.getDisplayMedia({
+    video: true
+  });
+
+  video.srcObject = stream;
+}
+</script>
+
+</body>
+</html>
