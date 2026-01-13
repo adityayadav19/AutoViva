@@ -1,9 +1,6 @@
 fastapi
-uvicorn
+uvicorn[standard]
 pypdf
 python-multipart
 groq
-speechrecognition
-pydub
 python-dotenv
-openai-whisper
